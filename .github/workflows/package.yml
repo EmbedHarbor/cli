@@ -1,6 +1,11 @@
 name: Package CLI
 on:
   workflow_dispatch:
+    inputs:
+      draft:
+        description: Prepare a draft release for maintainer review
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -22,3 +27,30 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 3
+  draft:
+    if: inputs.draft && github.ref == 'refs/heads/main' && github.repository == 'EmbedHarbor/cli'
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Verify this run's package and prepare a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" -n release-files
+          sha256sum -c SHA256SUMS
+          archive=(EmbedHarbor-CLI-*.zip)
+          [[ ${#archive[@]} == 1 && "${archive[0]}" =~ ^EmbedHarbor-CLI-([0-9]+\.[0-9]+\.[0-9]+)\.zip$ ]]
+          version="${BASH_REMATCH[1]}"
+          unzip -q "${archive[0]}" -d extracted
+          (cd extracted && sha256sum -c SHA256SUMS && test "$(wc -l < SHA256SUMS)" -eq 6)
+          test "$(extracted/linux-amd64/embedharbor version)" = "$version"
+          extracted/linux-amd64/embedharbor --help
+          gh release create "v$version" --draft --target "$GITHUB_SHA" --title "EmbedHarbor CLI v$version" \
+            --notes "Includes macOS, Linux and Windows builds for x64 and ARM64. Verify the ZIP with SHA256SUMS and follow the README to install. Workspace commands require an organization API key and a server supporting the CLI routes. Uploads go to TEST drafts. Binaries are unsigned." \
+            "${archive[0]}" SHA256SUMS
